@@ -51,7 +51,8 @@
             fsOtReq: 2.0,                 /* [ข.2] เดิม 1.5 ตำราส่วนใหญ่ใช้ 2.0 สำหรับดินถมไม่มีแรงยึดเกาะ */
             fsSlideReq: 1.5,
             /* [ข.1][ข.2] ตัวเลือกสมมติฐาน ค่าเริ่มต้นเป็นฝั่งปลอดภัย (รุ่นก่อนใช้ deltaRatio 1, otMethod 'subtract') */
-            safety: { deltaRatio: 2 / 3, adhesion: 0, otMethod: 'add' },
+            /* [ข.4] bearingIncl: ตัวคูณแรงเอียงสำหรับตรวจแรงแบกทาน 'gamma' (ค่าเริ่มต้น) / 'q' / 'none' (รุ่นก่อน) */
+            safety: { deltaRatio: 2 / 3, adhesion: 0, otMethod: 'add', bearingIncl: 'gamma' },
             /* ข้อมูลโครงการสำหรับหัวรายงานและช่องลงนาม */
             project: { name: '', by: '', checker: '' },
             gamma_conc: 2400,
@@ -94,7 +95,8 @@
             'lat.fixity':      ['fixed', 'free'],
             'lat.shape':       ['square', 'circle'],
             'lat.crackEI':     ['gross', 'cracked'],
-            'safety.otMethod': ['add', 'subtract']
+            'safety.otMethod': ['add', 'subtract'],
+            'safety.bearingIncl': ['gamma', 'q', 'none']
         };
         const okEnum = function (path, x) {
             return !ENUMS[path] || ENUMS[path].indexOf(x) >= 0;
@@ -257,7 +259,7 @@
             R14: ['q_max = 2V / (3 \u00D7 a \u00D7 L)', 'การกระจายแรงแบบสามเหลี่ยม เมื่อหลุด Middle-third',
                   'จากสมดุลแรงและโมเมนต์ของแผนภาพสามเหลี่ยม ที่ e = B/6 ให้ค่าเท่ากับ R12 พอดี'],
             R15: ["B' = B - 2|e|", 'Meyerhof (1953) ความกว้างประสิทธิผล',
-                  'มาตรฐานส่วนใหญ่ใช้หากำลังแบกทาน โปรแกรมแสดงค่าให้แต่ยังไม่ได้นำไปคำนวณต่อ'],
+                  "แรงเยื้องศูนย์ถือว่ากระจายสม่ำเสมอบนความกว้าง B' ใช้คู่กับตัวคูณแรงเอียงในการตรวจแรงแบกทาน (R32)"],
             R16: ['P\u1D62 = V/N \u00B1 M \u00D7 d\u1D62 / \u03A3d\u00B2', 'Bowles, Foundation Analysis and Design (elastic center)',
                   'สมมติฐานรากแกร่งและเสาเข็มทุกต้นมีความแข็งเท่ากัน โมเมนต์ต้องอ้างอิง CG กลุ่มเสาเข็ม'],
             R17: ['\u03A3V = k_s\u00B7S_L\u00B7\u222Bw dx + \u03A3(K_p\u00B7w(x\u1D62))', 'Poulos (2001) Géotechnique 51(2) วิธีระดับ 2 (plate on springs)',
@@ -290,6 +292,8 @@
                   'หน่วยแรงดึงที่ผิวคอนกรีตซึ่งทำให้เริ่มแตกร้าว'],
             R31: ['M_cr = (f_r + f_pe) \u00D7 Z', 'คอนกรีตอัดแรง หลักการซ้อนทับหน่วยแรง',
                   'แรงอัดคงค้างช่วยเลื่อนจุดแตกร้าวออกไป'],
+            R32: ['i_q = (1 - \u03B8/90\u00B0)\u00B2 ; i_\u03B3 = (1 - \u03B8/\u03C6)\u00B2 ; \u03B8 = atan(\u03A3P/\u03A3V)', 'Meyerhof (1963) ; Hanna & Meyerhof (1981) ; Das, Principles of Foundation Engineering',
+                  "ตัวคูณลดกำลังแบกทานเมื่อแรงลัพธ์เอียง ค่าเริ่มต้นใช้ i_\u03B3 ซึ่งต่ำกว่า i_q เสมอเมื่อ \u03C6 < 90\u00B0 (ฝั่งปลอดภัย) ตรวจ q' = \u03A3V/(B'L) \u2264 i \u00D7 q_allow"],
             J1:  ['กรณีตรวจความทนทาน k_s = 0', 'ดุลพินิจของผู้พัฒนา',
                   'แนวปฏิบัติ CPRF กำหนดเพียงว่ากำลังประลัยรวมต้องพอ ไม่ได้บังคับว่าเข็มลำพังต้องรับไหว ข้อนี้จึงเข้มกว่ามาตรฐาน ปรับได้ด้วยตัวคูณ Robustness'],
             J2:  ['หารแรงเสียดทานด้วย F.S. ก่อนนำมาบวก', 'ดุลพินิจของผู้พัฒนา',
@@ -1070,7 +1074,21 @@
                     const H_adh    = c_adh * (b.B_eff > 0 ? b.B_eff : 0) * L;
                     const R_slide  = f_calc * V + H_adh;
                     const FS_slide = sumP > 0  ? R_slide / sumP : Infinity;
-                    return Object.assign({ label, withSurchargeV, V, Mr, Mr_g, OT_num, OT_den, FS_ot, H_adh, R_slide, FS_slide, X_bar }, b);
+                    /* [ข.4] ตรวจแรงแบกทานเมื่อแรงลัพธ์เอียงและเยื้องศูนย์ (Meyerhof)
+                       theta = atan(ΣP / V) ; i_q = (1 - theta/90)^2 ; i_g = (1 - theta/phi)^2
+                       q' = V / (B' L) , B' = B - 2|e|  ต้องไม่เกิน i x q_allow */
+                    const theta    = V > 0 ? Math.atan(sumP / V) * 180 / Math.PI : 90;
+                    const i_q      = Math.pow(Math.max(0, 1 - theta / 90), 2);
+                    const i_g      = soil.phi_base > 0 ? Math.pow(Math.max(0, 1 - theta / soil.phi_base), 2) : i_q;
+                    const inclMode = safety.bearingIncl === 'q' || safety.bearingIncl === 'none' ? safety.bearingIncl : 'gamma';
+                    const i_b      = inclMode === 'q' ? i_q : inclMode === 'gamma' ? i_g : 1;
+                    const B_p      = B - 2 * b.absE;
+                    const q_eff    = (b.valid && B_p > 0 && L > 0) ? V / (B_p * L) : Infinity;
+                    const q_lim    = i_b * base.q_allow;
+                    const inclRatio = q_lim > 0 ? q_eff / q_lim : Infinity;
+                    const okIncl   = inclMode === 'none' || (Number.isFinite(q_eff) && q_eff <= q_lim);
+                    return Object.assign({ label, withSurchargeV, V, Mr, Mr_g, OT_num, OT_den, FS_ot, H_adh, R_slide, FS_slide, X_bar,
+                                           theta, i_q, i_g, inclMode, i_b, B_p, q_eff, q_lim, inclRatio, okIncl }, b);
                 };
                 const LC1 = evalCase('LC1', true);
                 const LC2 = evalCase('LC2', false);
@@ -1082,6 +1100,8 @@
                 const govOT    = LC1.FS_ot    <= LC2.FS_ot    ? LC1 : LC2;
                 const govSL    = LC1.FS_slide <= LC2.FS_slide ? LC1 : LC2;
                 const govQ     = LC1.q_max    >= LC2.q_max    ? LC1 : LC2;
+                const govIncl  = LC1.inclRatio >= LC2.inclRatio ? LC1 : LC2;
+                const inclOn   = govIncl.inclMode !== 'none';
 
                 const X_bar = govQ.X_bar, e = govQ.e, q_max = govQ.q_max, q_min = govQ.q_min;
                 const B_eff = govQ.B_eff, bearingMode = govQ.mode, isMiddleThird = govQ.inMid;
@@ -1091,7 +1111,9 @@
 
                 const okOT    = FS_ot    >= fsOtReq;
                 const okSlide = FS_slide >= fsSlideReq;
-                const okBear  = bearingValid && q_max <= base.q_allow;
+                const okBearQ = bearingValid && q_max <= base.q_allow;
+                const okIncl  = cases.every(c => c.okIncl);
+                const okBear  = okBearQ && okIncl;
                 const okEcc   = cases.every(c => c.inMid);
 
                 /* ── [C5] แรงในเสาเข็ม ────────────────────────────────────────────── */
@@ -1287,10 +1309,10 @@
                     w1, x1, w2, x2, w3, x3, w4, x4, w5, x5, w6, x6, w7, x7, w8, x8,
                     sumV, MR, sumV_perm, MR_perm, sumV_net, MR_net,
                     u_toe, u_heel, U, x_U, M_U,
-                    cases, LC1, LC2, govOT, govSL, govQ,
+                    cases, LC1, LC2, govOT, govSL, govQ, govIncl, inclOn,
                     FS_ot, FS_slide, X_bar, e, B6, isMiddleThird, q_max, q_min,
                     B_eff, bearingMode, peakAt, bearingValid,
-                    okOT, okSlide, okBear, okEcc,
+                    okOT, okSlide, okBear, okBearQ, okIncl, okEcc,
                     W5_dry, W5_wet,
                     N_piles, x_cg_pile, sum_d2, pileGeomIssues, pileGeomOK, pile_results, V_shear_pile, V_shear_pile_n,
                     shearCap, shearFromBroms, shearCapValid, shearRatio, shearRatioN,
@@ -1718,6 +1740,15 @@
                                                 <option value="1">&delta; = &phi; (แบบเดิม ผิวหยาบ หล่อบนดิน)</option>
                                             </select>
                                         </label>
+                                        <label className="flex flex-col gap-1">
+                                            <span className="font-semibold">แรงแบกทานเมื่อแรงลัพธ์เอียง (q&prime; = V/B&prime;L &le; i &times; q<sub>allow</sub>)<Ref id="R32"/></span>
+                                            <select className="w-full text-xs p-1.5 border border-slate-300 rounded bg-white" value={safety.bearingIncl}
+                                                onChange={(e) => { const v = e.target.value; setSafety(prev => Object.assign({}, prev, { bearingIncl: v })); }}>
+                                                <option value="gamma">i = (1 - &theta;/&phi;)&sup2; ดินทราย/ฐานตื้น (ปลอดภัย)</option>
+                                                <option value="q">i = (1 - &theta;/90&deg;)&sup2; ดินเหนียว/ฐานฝังลึก</option>
+                                                <option value="none">ไม่ตรวจ เทียบ q&#8344;&#8336;&#8339; อย่างเดียว (แบบเดิม)</option>
+                                            </select>
+                                        </label>
                                         <InputRow label={<span>แรงยึดเกาะก้นฐาน c<Sub text="a"/></span>} value={safety.adhesion} min={0}
                                             onChange={(e) => { const v = parseFloat(e.target.value) || 0; setSafety(prev => Object.assign({}, prev, { adhesion: v })); }}
                                             unit={<span>กก./ม.&sup2;</span>} />
@@ -1726,7 +1757,7 @@
                                         ตำราส่วนใหญ่ (Das, Bowles) ใช้ F.S. พลิกคว่ำ 2.0-3.0 สำหรับดินถมไม่มีแรงยึดเกาะ
                                         และ 1.5 สำหรับลื่นไถล โปรดยืนยันกับมาตรฐานที่ใช้บังคับในงานของท่าน
                                         ค่าเริ่มต้นรุ่นนี้เปลี่ยนจากรุ่นก่อน: เกณฑ์พลิกคว่ำ 1.5 &rarr; 2.0, &delta; = &phi; &rarr; &#8532;&phi;
-                                        และคิดแรงยกเป็นโมเมนต์พลิก ค่า c<Sub text="a"/> ควรใช้เฉพาะดินเหนียวที่มีผลทดสอบ
+                                        คิดแรงยกเป็นโมเมนต์พลิก และตรวจแรงแบกทานด้วย B&prime; กับตัวคูณแรงเอียง ค่า c<Sub text="a"/> ควรใช้เฉพาะดินเหนียวที่มีผลทดสอบ
                                     </div>
                                 </div>
 
@@ -2062,8 +2093,10 @@
                             note={`กรณี ${eGov.label} \u00B7 ${eGov.mode === 'triangle' ? 'กระจายแบบสามเหลี่ยม' : eGov.mode === 'outside' ? 'แรงลัพธ์นอกฐาน' : 'กระจายเต็มหน้าฐาน'}`} />
                         <StatCard muted={muted} label={<span>q<Sub text="max"/> (กก./ม.&sup2;)</span>} value={fmt(calc.q_max, 0)}
                             cond={calc.okBear}
-                            tTrue={"\u2264 q_allow ผ่าน"} tFalse={"\u003E q_allow ไม่ผ่าน"}
-                            note={'กรณีวิกฤต ' + calc.govQ.label + ' \u00B7 ที่ ' + (calc.peakAt === 'toe' ? 'Toe' : 'Heel')} />
+                            tTrue={"\u2264 q_allow ผ่าน"} tFalse={!calc.okBearQ ? "\u003E q_allow ไม่ผ่าน" : "แรงเอียง ไม่ผ่าน"}
+                            note={calc.inclOn
+                                ? "q\u2032 " + fmt(calc.govIncl.q_eff, 0) + ' / i\u00B7q_allow ' + fmt(calc.govIncl.q_lim, 0) + ' (' + calc.govIncl.label + ')'
+                                : 'กรณีวิกฤต ' + calc.govQ.label + ' \u00B7 ที่ ' + (calc.peakAt === 'toe' ? 'Toe' : 'Heel')} />
                     </div>
                 );
 
@@ -2923,6 +2956,7 @@
                                 <th><span className="overline">X</span></th>
                                 <th>e</th>
                                 <th>q<Sub text="max"/></th>
+                                {calc.inclOn && <th>q&prime; / i&middot;q<Sub text="allow"/></th>}
                             </tr>
                         </thead>
                         <tbody>
@@ -2941,6 +2975,7 @@
                                     <td>{c.X_bar.toFixed(3)}</td>
                                     <td className={!c.inMid ? 'text-rose-600 font-bold' : ''}>{c.e.toFixed(3)}</td>
                                     <td className={c.q_max > base.q_allow ? 'text-rose-600 font-bold' : ''}>{fmt(c.q_max, 0)}</td>
+                                    {calc.inclOn && <td className={!c.okIncl ? 'text-rose-600 font-bold' : ''}>{fmt(c.q_eff, 0)} / {fmt(c.q_lim, 0)}</td>}
                                 </tr>
                             ))}
                             <tr className="font-bold bg-slate-100 text-slate-800">
@@ -2950,7 +2985,8 @@
                                 <td className={calc.okSlide ? 'text-emerald-600' : 'text-rose-600'}>{fmt(calc.FS_slide)}</td>
                                 <td>{calc.X_bar.toFixed(3)}</td>
                                 <td className={calc.okEcc ? '' : 'text-rose-600'}>{calc.e.toFixed(3)}</td>
-                                <td className={calc.okBear ? 'text-emerald-600' : 'text-rose-600'}>{fmt(calc.q_max, 0)}</td>
+                                <td className={calc.okBearQ ? 'text-emerald-600' : 'text-rose-600'}>{fmt(calc.q_max, 0)}</td>
+                                {calc.inclOn && <td className={calc.okIncl ? 'text-emerald-600' : 'text-rose-600'}>{fmt(calc.govIncl.q_eff, 0)} / {fmt(calc.govIncl.q_lim, 0)}</td>}
                             </tr>
                         </tbody>
                     </table>
@@ -3175,13 +3211,38 @@
                             </div>
                         )}
                         <div className="mt-4 p-3 bg-slate-50 text-slate-700 rounded border border-slate-200">
-                            <strong>ตรวจสอบกำลังรับน้ำหนักดินเดิม:</strong> q<Sub text="max"/> ({fmt(calc.q_max, 0)}) {calc.okBear
+                            <strong>ตรวจสอบกำลังรับน้ำหนักดินเดิม:</strong> q<Sub text="max"/> ({fmt(calc.q_max, 0)}) {calc.okBearQ
                                 ? <span className="text-emerald-600 font-bold">&le; q<Sub text="allow"/> ({base.q_allow}) ผ่านเกณฑ์</span>
                                 : <span className="text-rose-600 font-bold">{">"} q<Sub text="allow"/> ({base.q_allow}) ไม่ผ่านเกณฑ์! ควรขยายฐานหรือใช้เสาเข็ม</span>}
                         </div>
-                        {!calc.isMiddleThird && (
-                            <div className="mt-2 text-xs text-slate-500">
-                                * มาตรฐานส่วนใหญ่ยังกำหนดให้ตรวจสอบกำลังแบกทานด้วยความกว้างประสิทธิผล B' = B - 2|e| = {Math.max(0, calc.B - 2 * Math.abs(calc.e)).toFixed(3)} ม.<Ref id="R15"/> (ยังไม่ได้รวมในโปรแกรมนี้)
+                    </StepBox>
+
+                    <StepBox title={`3. กำลังแบกทานเมื่อแรงเยื้องศูนย์และเอียง (กรณีวิกฤต: ${calc.govIncl.label})`}>
+                        {!calc.inclOn ? (
+                            <div className="text-slate-600">
+                                ไม่ได้ตรวจข้อนี้ (ตั้งค่าแบบเดิมไว้ในหัวข้อ 3 ของสมมติฐาน) ความกว้างประสิทธิผล B&prime; = B - 2|e| = {Math.max(0, calc.govIncl.B_p).toFixed(3)} ม.<Ref id="R15"/>
+                            </div>
+                        ) : (
+                            <div className="space-y-2">
+                                <div>มุมแรงลัพธ์ &theta; = atan(&Sigma;P / &Sigma;V สุทธิ) = atan({calc.sumP.toFixed(0)} / {calc.govIncl.V.toFixed(0)}) = <strong>{calc.govIncl.theta.toFixed(2)}&deg;</strong></div>
+                                <div>
+                                    {calc.govIncl.inclMode === 'gamma'
+                                        ? <span>i<Sub text={'\u03B3'}/> = (1 - &theta;/&phi;<Sub text="base"/>)&sup2; = (1 - {calc.govIncl.theta.toFixed(2)}/{soil.phi_base})&sup2; = <strong>{calc.govIncl.i_b.toFixed(3)}</strong></span>
+                                        : <span>i<Sub text="q"/> = (1 - &theta;/90&deg;)&sup2; = (1 - {calc.govIncl.theta.toFixed(2)}/90)&sup2; = <strong>{calc.govIncl.i_b.toFixed(3)}</strong></span>}
+                                    <Ref id="R32"/>
+                                </div>
+                                <div>B&prime; = B - 2|e| = {calc.B.toFixed(2)} - 2 &times; {calc.govIncl.absE.toFixed(3)} = <strong>{calc.govIncl.B_p.toFixed(3)} ม.</strong><Ref id="R15"/></div>
+                                <div>q&prime; = &Sigma;V / (B&prime; &times; L) = {calc.govIncl.V.toFixed(0)} / ({calc.govIncl.B_p.toFixed(3)} &times; {calc.L.toFixed(2)}) = <strong>{fmt(calc.govIncl.q_eff, 0)} กก./ม.&sup2;</strong></div>
+                                <div>i &times; q<Sub text="allow"/> = {calc.govIncl.i_b.toFixed(3)} &times; {base.q_allow} = <strong>{fmt(calc.govIncl.q_lim, 0)} กก./ม.&sup2;</strong></div>
+                                <div className="mt-2 p-3 bg-slate-50 text-slate-700 rounded border border-slate-200">
+                                    <strong>สรุป:</strong> q&prime; ({fmt(calc.govIncl.q_eff, 0)}) {calc.okIncl
+                                        ? <span className="text-emerald-600 font-bold">&le; i &times; q<Sub text="allow"/> ({fmt(calc.govIncl.q_lim, 0)}) ผ่านเกณฑ์</span>
+                                        : <span className="text-rose-600 font-bold">{">"} i &times; q<Sub text="allow"/> ({fmt(calc.govIncl.q_lim, 0)}) ไม่ผ่านเกณฑ์! ควรขยายฐาน ลดแรงผลัก หรือใช้เสาเข็ม</span>}
+                                </div>
+                                <div className="text-xs text-slate-500">
+                                    q<Sub text="allow"/> ที่กรอกถือเป็นค่าสำหรับแรงตั้งฉากที่ไม่เยื้องศูนย์ จึงคูณด้วยตัวลดแรงเอียง i และใช้หน่วยแรงเฉลี่ยบน B&prime; ตามแนว Meyerhof
+                                    ถ้ามีผลเจาะสำรวจ ควรคำนวณ q<Sub text="ult"/> ด้วย B&prime; และตัวคูณครบชุด (ความลึก รูปร่าง) แทน
+                                </div>
                             </div>
                         )}
                     </StepBox>
