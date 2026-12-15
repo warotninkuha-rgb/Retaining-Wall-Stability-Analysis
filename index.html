@@ -518,17 +518,47 @@
 
         const Sub = ({ text }) => <sub>{text}</sub>;
 
+        /* ═══ ช่องกรอกตัวเลข ═══
+           เก็บสิ่งที่พิมพ์เป็นข้อความระหว่างพิมพ์ ส่งค่าออกไปเฉพาะเมื่อเป็นตัวเลขที่ใช้ได้
+           จึงลบช่องจนว่าง พิมพ์ "-" หรือ "0." ได้โดยไม่ถูกแทนด้วย 0 หรือ 1
+           เมื่อออกจากช่อง ถ้าข้อความใช้ไม่ได้ จะกลับไปแสดงค่าล่าสุดที่ใช้ได้
+           min / minExclusive ใช้กับช่องที่ต้องเป็นบวก เช่น L และ S_L
+           onChange ได้รับ { target: { value } } เพื่อให้ใช้กับ handler เดิมได้ */
+        const NumInput = ({ value, onChange, className, step, min, minExclusive, title }) => {
+            const [text, setText] = useState(String(value));
+            const [focused, setFocused] = useState(false);
+            useEffect(() => { if (!focused) setText(String(value)); }, [value, focused]);
+            const accept = (s) => {
+                const str = String(s).trim();
+                if (str === '' || str === '-' || str === '.' || str === '-.') return null;
+                const n = Number(str);
+                if (!isFinite(n)) return null;
+                if (min !== undefined && (minExclusive ? n <= min : n < min)) return null;
+                return n;
+            };
+            return (
+                <input type="number" step={step || '0.01'} className={className} title={title}
+                    value={focused ? text : String(value)}
+                    onFocus={() => { setFocused(true); setText(String(value)); }}
+                    onChange={(e) => {
+                        const s = e.target.value;
+                        setText(s);
+                        const n = accept(s);
+                        if (n !== null && n !== value) onChange({ target: { value: String(n) } });
+                    }}
+                    onBlur={() => { setFocused(false); setText(String(value)); }} />
+            );
+        };
+
         // Custom Input Component for standardizing layout
-        const InputRow = ({ label, value, onChange, unit, warning, bgClass = "" }) => (
+        const InputRow = ({ label, value, onChange, unit, warning, bgClass = "", min, minExclusive }) => (
             <div className={`flex flex-col sm:flex-row sm:items-center justify-between py-2 px-3 rounded-md transition-colors border border-transparent hover:border-slate-200 hover:bg-slate-50 print:flex-row print:items-center print:py-1 print:px-1 ${bgClass}`}>
                 <span className="text-slate-700 text-sm mb-1 sm:mb-0 mr-2 flex-1 leading-tight">{label}</span>
                 <div className="flex items-center flex-shrink-0 self-start sm:self-auto">
                     {warning && <span className="text-rose-500 text-xs mr-2 whitespace-nowrap no-print">{warning}</span>}
-                    <input 
-                        type="number" step="0.01" 
-                        className="w-20 sm:w-24 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 text-sm bg-white shadow-sm print:shadow-none print:p-1" 
-                        value={value} onChange={onChange} 
-                    />
+                    <NumInput min={min} minExclusive={minExclusive}
+                        className="w-20 sm:w-24 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 text-sm bg-white shadow-sm print:shadow-none print:p-1"
+                        value={value} onChange={onChange} />
                     <span className="text-slate-500 ml-2 text-sm whitespace-nowrap min-w-[2.5rem] text-left">{unit}</span>
                 </div>
             </div>
@@ -538,7 +568,7 @@
            ต้องอยู่นอก App เสมอ ถ้านิยามไว้ใน App React จะมองเป็น component ใหม่ทุกครั้งที่ render
            ทำให้ช่องกรอกถูกสร้างใหม่และหลุดโฟกัสหลังพิมพ์ตัวเดียว */
         /* ช่องกรอกขนาดเล็กสำหรับโมดูลแรงด้านข้าง */
-        const LatField = ({ label, value, onChange, unit, opts }) => (
+        const LatField = ({ label, value, onChange, unit, opts, min, minExclusive }) => (
             <div className="flex flex-col">
                 <span className="text-[11px] text-slate-500 leading-tight mb-1">{label}</span>
                 {opts ? (
@@ -548,7 +578,8 @@
                     </select>
                 ) : (
                     <div className="flex items-center">
-                        <input type="number" step="0.01" className="w-full p-1.5 border border-slate-300 rounded text-right text-xs bg-white focus:outline-none focus:ring-1 focus:ring-cyan-500 print:shadow-none"
+                        <NumInput min={min} minExclusive={minExclusive}
+                            className="w-full p-1.5 border border-slate-300 rounded text-right text-xs bg-white focus:outline-none focus:ring-1 focus:ring-cyan-500 print:shadow-none"
                             value={value} onChange={onChange} />
                         {unit && <span className="text-slate-500 ml-1 text-[10px] whitespace-nowrap">{unit}</span>}
                     </div>
@@ -1127,6 +1158,18 @@
                 const x_cg_pile = N_piles > 0 ? pileRows.reduce((sum, x) => sum + x, 0) / N_piles : 0;
                 let sum_d2 = 0;
                 pileRows.forEach(x => { const d = x_cg_pile - x; sum_d2 += (d * d); });
+                /* ตรวจการจัดวางแถวเสาเข็ม: ต้องมีอย่างน้อย 2 แถวที่ x ต่างกัน และทุกแถวอยู่ในฐาน 0 <= x <= B
+                   ถ้าไม่ครบ สูตร P = V/N +- M d / Σd² ใช้ไม่ได้ (Σd² = 0 ทำให้โมเมนต์หายไป) */
+                const pileGeomIssues = [];
+                if (pile.usePiles) {
+                    const xsDistinct = pileRows.filter((x, i) => pileRows.findIndex(y => Math.abs(y - x) < 1e-6) === i);
+                    if (N_piles < 2) pileGeomIssues.push('ต้องมีเสาเข็มอย่างน้อย 2 แถว');
+                    else if (xsDistinct.length < 2 || !(sum_d2 > 1e-9)) pileGeomIssues.push('แถวเสาเข็มต้องมีตำแหน่ง x ต่างกันอย่างน้อย 2 ค่า');
+                    pileRows.forEach((x, i) => {
+                        if (x < 0 || x > B) pileGeomIssues.push('แถว ' + (i + 1) + ' (x = ' + x + ' ม.) อยู่นอกฐาน 0 ถึง ' + B.toFixed(2) + ' ม.');
+                    });
+                }
+                const pileGeomOK = pileGeomIssues.length === 0;
 
                 /* ═══ [PR] แบบจำลอง Piled Raft ═══════════════════════════════════
                    เลิกแบ่งแรงด้วย "กำลัง" เปลี่ยนมาแบ่งด้วย "การเคลื่อนตัวที่ต้องเท่ากัน"
@@ -1258,10 +1301,10 @@
 
                 /* กรณีออกแบบต้อง <= พิกัดใช้งาน  และกรณีทนทาน (ดินไม่ช่วย) ต้อง <= พิกัด x robust */
                 /* ถ้าแก้สมการ raft ไม่สำเร็จ (เช่น ความแข็งเป็นศูนย์) ต้องไม่ขึ้นว่าผ่าน */
-                const okPileComp  = okRaftSolve
+                const okPileComp  = okRaftSolve && pileGeomOK
                                  && pile_results.every(p => p.p_comp <= pile.allowComp)
                                  && pile_results.every(p => p.n_comp <= pile.allowComp * robustF);
-                const okPileTen   = okRaftSolve
+                const okPileTen   = okRaftSolve && pileGeomOK
                                  && pile_results.every(p => Math.abs(p.p_ten) <= pile.allowTen)
                                  && pile_results.every(p => Math.abs(p.n_ten) <= pile.allowTen * robustF);
                 /* ═══ กำลังรับแรงเฉือนของเสาเข็ม — แหล่งความจริงเดียว ═══
@@ -1273,7 +1316,7 @@
                 const shearCapValid  = shearCap > 0;
                 /* กรณีออกแบบต้อง <= พิกัด และกรณีทนทาน (ไม่มีแรงเสียดทาน) ต้อง <= พิกัด x robust
                    หลักการเดียวกับแนวดิ่ง: ให้ดินช่วยเรื่องการใช้งาน แต่ห้ามฝากความปลอดภัยไว้กับมัน */
-                const okPileShear    = shearCapValid
+                const okPileShear    = shearCapValid && pileGeomOK
                                     && V_shear_pile <= shearCap
                                     && V_shear_pile_n <= shearCap * robustF;
                 const shearRatio     = shearCapValid ? V_shear_pile / shearCap : Infinity;
@@ -1306,7 +1349,7 @@
                     B_eff, bearingMode, peakAt, bearingValid,
                     okOT, okSlide, okBear, okEcc,
                     W5_dry, W5_wet,
-                    N_piles, x_cg_pile, sum_d2, pile_results, V_shear_pile, V_shear_pile_n,
+                    N_piles, x_cg_pile, sum_d2, pileGeomIssues, pileGeomOK, pile_results, V_shear_pile, V_shear_pile_n,
                     shearCap, shearFromBroms, shearCapValid, shearRatio, shearRatioN,
                     fricGov, H_fric_sys, R_slide_sys, util_slide_sys, P_grp_gov,
                     R_slide_sys_n, util_slide_n,
@@ -1325,6 +1368,12 @@
             const handlePileNum = (field) => (e) => {
                 setPileType('custom');
                 setPile(prev => ({ ...prev, [field]: parseFloat(e.target.value) || 0 }));
+            };
+
+            /* S_L เป็นการจัดวาง ไม่ใช่คุณสมบัติของเข็ม จึงไม่เปลี่ยนชนิดเข็มเป็น custom */
+            const handlePileSpacing = (e) => {
+                const v = parseFloat(e.target.value);
+                if (v > 0) setPile(prev => ({ ...prev, spacingL: v }));
             };
 
             const handlePileTypeChange = (e) => {
@@ -1369,7 +1418,8 @@
             };
 
             const addPileRow = () => setPileRows([...pileRows, parseFloat(((geom.C + geom.D + geom.F)/2).toFixed(2))]);
-            const removePileRow = (index) => setPileRows(pileRows.filter((_, i) => i !== index));
+            /* ต้องเหลืออย่างน้อย 2 แถว มิฉะนั้น Σd² = 0 และโมเมนต์จะหายไปเงียบๆ */
+            const removePileRow = (index) => { if (pileRows.length > 2) setPileRows(pileRows.filter((_, i) => i !== index)); };
             const updatePileRow = (index, value) => {
                 const newRows = [...pileRows];
                 newRows[index] = parseFloat(value) || 0;
@@ -1520,9 +1570,40 @@
                 );
             };
 
+            /* ═══ ตรวจค่าที่กรอก: ไม่หยุดการคำนวณ แต่เตือนค่าที่ทำให้ผลผิดความหมาย ═══ */
+            const inputIssues = (() => {
+                const out = [];
+                if (!(geom.H > 0))  out.push('ความสูง H ต้องมากกว่า 0');
+                if (!(geom.T1 > 0)) out.push('ความหนาฐาน T1 ต้องมากกว่า 0');
+                if (!(geom.D > 0))  out.push('กว้างฐานล่าง D ต้องมากกว่า 0');
+                if (geom.C < 0)     out.push('ยื่นหน้า Toe (C) ติดลบไม่ได้');
+                if (geom.F < 0)     out.push('ยื่นหลัง Heel (F) ติดลบไม่ได้');
+                if (geom.G < 0)     out.push('กว้างยอดกำแพง G ติดลบไม่ได้');
+                if (geom.G > geom.D) out.push('กว้างยอดกำแพง G (' + geom.G + ') มากกว่ากว้างฐานล่าง D (' + geom.D + ') ทำให้นับน้ำหนักซ้อน');
+                if (geom.waterDepth < 0) out.push('ระดับน้ำจากผิวดินติดลบไม่ได้');
+                if (!(soil.gamma_c > 0)) out.push('\u03B3c ต้องมากกว่า 0');
+                if (!(soil.gamma_sat > 1000)) out.push('\u03B3sat (' + soil.gamma_sat + ') ต้องมากกว่า \u03B3w = 1000 มิฉะนั้น \u03B3sub \u2264 0');
+                else if (soil.gamma_sat < soil.gamma_c) out.push('\u03B3sat น้อยกว่า \u03B3c ซึ่งผิดปกติ');
+                if (!(gamma_conc > 0)) out.push('\u03B3concrete ต้องมากกว่า 0');
+                if (surcharge < 0) out.push('Surcharge ติดลบไม่ได้');
+                if (!(base.q_allow > 0)) out.push('q_allow ต้องมากกว่า 0');
+                if (!(fsOtReq > 0) || !(fsSlideReq > 0)) out.push('เกณฑ์ F.S. ต้องมากกว่า 0');
+                return out.concat(calc.pileGeomIssues);
+            })();
+
+            const IssueList = (issues, title) => issues.length === 0 ? null : (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-lg p-3 text-sm print:break-inside-avoid">
+                    <div className="font-bold mb-1">{title}</div>
+                    <ul className="list-disc pl-5 space-y-0.5 text-xs">
+                        {issues.map((s, i) => <li key={i}>{s}</li>)}
+                    </ul>
+                </div>
+            );
+
             const TabInputs = () => (
                 <div className="flex flex-col lg:flex-row items-start gap-6 print:flex print:flex-col print:items-center mb-6 animate-[fadeIn_0.3s_ease-in-out]">
                     <div className="flex-1 w-full space-y-4 print:space-y-3">
+                        {IssueList(inputIssues, 'ตรวจพบค่าที่กรอกผิดปกติ ' + inputIssues.length + ' รายการ')}
                         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 print:p-4 print:break-inside-avoid">
                             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-slate-100 pb-3 mb-4 print:mb-3">
                                 <h3 className="text-sm font-bold text-slate-700 uppercase tracking-wider mb-2 sm:mb-0">มิติโครงสร้างกำแพงกันดิน (Wall Dimensions)</h3>
@@ -1544,7 +1625,7 @@
                             <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-6 gap-y-2">
                                 <InputRow label={<span>&gamma;<Sub text="c"/> (กดทับ)</span>} value={soil.gamma_c} onChange={handleNum(setSoil, 'gamma_c')} unit={<span>กก./ม.&sup3;</span>} />
                                 <InputRow label={<span>&gamma;<Sub text="sat"/> (อิ่มตัว)</span>} value={soil.gamma_sat} onChange={handleNum(setSoil, 'gamma_sat')} unit={<span>กก./ม.&sup3;</span>} />
-                                <InputRow label="ความยาวคำนวณ (L)" value={designLength} onChange={(e) => setDesignLength(parseFloat(e.target.value)||1)} unit="ม." />
+                                <InputRow label="ความยาวคำนวณ (L)" value={designLength} min={0} minExclusive onChange={(e) => setDesignLength(parseFloat(e.target.value)||1)} unit="ม." />
                                 
                                 <InputRow label={<span>มุมเสียดทานดินถม &phi;<Sub text="backfill"/></span>} value={soil.phi_backfill} onChange={handleNum(setSoil, 'phi_backfill')} unit="องศา" warning={(soil.phi_backfill < 15 || soil.phi_backfill > 45) ? "ค่าแปลก" : null} />
                                 <InputRow label={<span>มุมเสียดทานดินใต้ฐาน &phi;<Sub text="base"/></span>} value={soil.phi_base} onChange={handleNum(setSoil, 'phi_base')} unit="องศา" warning={(soil.phi_base < 15 || soil.phi_base > 45) ? "ค่าแปลก" : null} />
@@ -1705,7 +1786,7 @@
                                             <div className="flex flex-col sm:flex-row sm:items-center justify-between py-2 px-3 hover:bg-white rounded-md transition-colors border border-transparent hover:border-slate-200 shadow-sm hover:shadow">
                                                 <span className="text-slate-700 text-sm mb-1 sm:mb-0 mr-3 flex-1 leading-tight">ระยะห่างตามแนวยาว (S<Sub text="L"/>)</span>
                                                 <div className="flex items-center flex-shrink-0 self-start sm:self-auto">
-                                                    <input type="number" step="0.01" className="w-20 sm:w-24 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-sm bg-white print:border-slate-300 print:shadow-none" value={pile.spacingL} onChange={handlePileNum('spacingL')} />
+                                                    <NumInput className="w-20 sm:w-24 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-sm bg-white print:border-slate-300 print:shadow-none" value={pile.spacingL} min={0} minExclusive onChange={handlePileSpacing} />
                                                     <span className="text-slate-500 mx-2 text-sm w-4">ม.</span>
                                                     <div className="w-[28px] h-[28px] no-print flex-shrink-0"></div>
                                                 </div>
@@ -1715,9 +1796,9 @@
                                                 <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between py-2 px-3 hover:bg-white rounded-md transition-colors border border-transparent hover:border-slate-200 shadow-sm hover:shadow">
                                                     <span className="text-slate-700 text-sm mb-1 sm:mb-0 mr-3 flex-1 leading-tight">แถว {i+1} ห่างจาก Toe (x<Sub text={i+1}/>)</span>
                                                     <div className="flex items-center flex-shrink-0 self-start sm:self-auto">
-                                                        <input type="number" step="0.01" className="w-20 sm:w-24 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-sm bg-white print:border-slate-300 print:shadow-none" value={x} onChange={(e) => updatePileRow(i, e.target.value)} />
+                                                        <NumInput className="w-20 sm:w-24 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-sm bg-white print:border-slate-300 print:shadow-none" value={x} onChange={(e) => updatePileRow(i, e.target.value)} />
                                                         <span className="text-slate-500 mx-2 text-sm w-4">ม.</span>
-                                                        <button onClick={() => removePileRow(i)} className="text-rose-400 hover:text-rose-600 bg-rose-50 hover:bg-rose-100 p-1.5 rounded transition no-print flex-shrink-0" title="ลบแถวนี้">
+                                                        <button onClick={() => removePileRow(i)} disabled={pileRows.length <= 2} className="text-rose-400 hover:text-rose-600 bg-rose-50 hover:bg-rose-100 p-1.5 rounded transition no-print flex-shrink-0 disabled:opacity-30 disabled:cursor-not-allowed" title={pileRows.length <= 2 ? 'ต้องมีเสาเข็มอย่างน้อย 2 แถว' : 'ลบแถวนี้'}>
                                                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
                                                         </button>
                                                     </div>
@@ -1746,13 +1827,13 @@
                                                 <div className="flex flex-col space-y-1 bg-white print:bg-transparent p-2 rounded border border-slate-100 print:border-none">
                                                     <span className="text-slate-500 text-[11px] sm:text-xs font-semibold text-center mb-1 leading-tight">แรงกด<br className="hidden sm:block"/>(Compression)</span>
                                                     <div className="flex items-center justify-center">
-                                                        <input type="number" className="w-16 sm:w-20 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm shadow-sm print:shadow-none print:border-slate-300" value={pile.allowComp} onChange={handlePileNum('allowComp')} />
+                                                        <NumInput className="w-16 sm:w-20 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm shadow-sm print:shadow-none print:border-slate-300" value={pile.allowComp} onChange={handlePileNum('allowComp')} />
                                                     </div>
                                                 </div>
                                                 <div className="flex flex-col space-y-1 bg-white print:bg-transparent p-2 rounded border border-slate-100 print:border-none">
                                                     <span className="text-slate-500 text-[11px] sm:text-xs font-semibold text-center mb-1 leading-tight">แรงถอน<br className="hidden sm:block"/>(Tension)</span>
                                                     <div className="flex items-center justify-center">
-                                                        <input type="number" className="w-16 sm:w-20 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm shadow-sm print:shadow-none print:border-slate-300" value={pile.allowTen} onChange={handlePileNum('allowTen')} />
+                                                        <NumInput className="w-16 sm:w-20 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm shadow-sm print:shadow-none print:border-slate-300" value={pile.allowTen} onChange={handlePileNum('allowTen')} />
                                                     </div>
                                                 </div>
                                                 <div className={`flex flex-col space-y-1 p-2 rounded border relative ${calc.shearFromBroms ? 'bg-cyan-50 border-cyan-200' : 'bg-white border-slate-100'} print:bg-transparent print:border-none`}>
@@ -1763,7 +1844,7 @@
                                                                 {calc.shearCap.toFixed(0)}
                                                             </div>
                                                         ) : (
-                                                            <input type="number" className="w-16 sm:w-20 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm shadow-sm print:shadow-none print:border-slate-300" value={pile.allowShear} onChange={handlePileNum('allowShear')} />
+                                                            <NumInput className="w-16 sm:w-20 p-1.5 border border-slate-300 rounded text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm shadow-sm print:shadow-none print:border-slate-300" value={pile.allowShear} onChange={handlePileNum('allowShear')} />
                                                         )}
                                                     </div>
                                                     <span className="text-slate-400 text-xs absolute right-0 top-[55%] sm:top-auto sm:bottom-3 translate-x-full ml-1 pr-1">kg</span>
@@ -2022,9 +2103,36 @@
                 const planX0 = (600 - planW) / 2;
                 const planY0 = 60 + (pileRows.length * 25);
 
+                /* ═══ ผลรวมผ่าน/ไม่ผ่าน: รวมทุกเงื่อนไขที่ควบคุมการออกแบบในโหมดปัจจุบัน ═══ */
+                const checks = pileMode
+                    ? [['แรงกดเสาเข็ม', calc.okPileComp], ['แรงถอนเสาเข็ม', calc.okPileTen],
+                       ['แรงเฉือนเสาเข็ม', calc.okPileShear], ['การจัดวางแถวเสาเข็ม', calc.pileGeomOK]]
+                        .concat(calc.raftMode ? [
+                            ['ยืนยันฐานสัมผัสดิน (Piled Raft)', calc.okRaftContact],
+                            ['แก้สมการ Piled Raft', calc.okRaftSolve],
+                            ['การทรุดตัว \u2264 ' + raft.sLimit + ' มม.', calc.okRaftSettle],
+                            ['หน่วยแรงดินใต้ฐาน (Piled Raft)', calc.okRaftQ]] : [])
+                    : [['พลิกคว่ำ', calc.okOT], ['ลื่นไถล', calc.okSlide],
+                       ['แรงแบกทาน', calc.okBear], ['เยื้องศูนย์ (Middle third)', calc.okEcc]];
+                const failed = checks.filter(c => !c[1]).map(c => c[0]);
+                const allOK = failed.length === 0;
+
                 return (
                     <div className="space-y-6 animate-[fadeIn_0.3s_ease-in-out] print:break-inside-avoid print:mt-6 print:border-t print:border-slate-800 print:pt-4">
                         <h3 className="hidden print:block font-bold text-lg text-slate-800 mb-4 uppercase">สรุปผลและไดอะแกรม (Dashboard & Diagrams)</h3>
+
+                        <div className={`rounded-xl border-2 p-4 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 print:break-inside-avoid ${allOK ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-rose-50 border-rose-300 text-rose-900'}`}>
+                            <div className="text-lg font-bold whitespace-nowrap">
+                                {allOK ? '\u2714 ผ่านทุกเงื่อนไข' : '\u2716 ไม่ผ่าน ' + failed.length + ' จาก ' + checks.length + ' เงื่อนไข'}
+                            </div>
+                            <div className="text-sm leading-snug">
+                                {allOK
+                                    ? 'ตรวจแล้ว ' + checks.length + ' เงื่อนไข: ' + checks.map(c => c[0]).join(', ')
+                                    : 'ไม่ผ่าน: ' + failed.join(', ')}
+                                {pileMode && <span className="block text-xs opacity-75">ระบบเสาเข็ม {pile.designMode === 'full' ? 'Full Load' : 'Piled Raft'} &middot; ผลดินเดิมด้านล่าง{pile.designMode === 'full' ? 'เป็นค่าอ้างอิง ไม่นับในผลรวม' : 'แสดงประกอบ'}</span>}
+                            </div>
+                        </div>
+                        {IssueList(inputIssues, 'ค่าที่กรอกผิดปกติ ' + inputIssues.length + ' รายการ (ผลด้านล่างอาจไม่ถูกต้อง)')}
                         
                         {pileMode ? (
                             <div className="space-y-6">
@@ -2149,7 +2257,7 @@
                                     <polygon points={`${x_v - 8},${y0 - 36} ${x_v + 8},${y0 - 36} ${x_v},${y0 - 20}`} fill="#10b981" />
                                     <circle cx={x_v} cy={y0} r="4" fill="#10b981" />
                                     <text x={x_v + 12} y={y0 - svgH - svgT1 - 45} fill="#047857" fontSize="16" fontWeight="bold">
-                                        &#931;V = {calc.sumV.toFixed(0)} kg
+                                        &#931;V<tspan fontSize="11"> สุทธิ {calc.govQ.label}</tspan> = {calc.govQ.V.toFixed(0)} kg
                                     </text>
                                     <text x={x_v + 12} y={y0 - svgH - svgT1 - 25} fill="#047857" fontSize="14">
                                         (X&#772; = {calc.X_bar.toFixed(2)}m)
@@ -2586,7 +2694,7 @@
                         <div>Surcharge: {surcharge} กก./ม.&sup2;</div>
                         <div>&gamma;<Sub text="compact"/>: {soil.gamma_c} กก./ม.&sup3;</div>
                         <div>&gamma;<Sub text="sat"/>: {soil.gamma_sat} กก./ม.&sup3;</div>
-                        <div>น้ำหนักคอนกรีต: 2400 กก./ม.&sup3;</div>
+                        <div>น้ำหนักคอนกรีต: {gamma_conc} กก./ม.&sup3;</div>
                         <div>W<Sub text="dry"/> (ดินเหนือ Stem): {calc.W5_dry.toFixed(2)} กก.</div>
                         <div>W<Sub text="wet"/> (ดินเหนือ Stem): {calc.W5_wet.toFixed(2)} กก.</div>
                     </div>
@@ -3161,14 +3269,14 @@
                         <StepBox title="ขั้นที่ 1 — แรงลัพธ์ที่ฐานรากต้องรองรับ">
                             <div className="text-xs bg-slate-100 print:bg-transparent border border-slate-200 rounded p-2 mb-3 leading-snug">
                                 แปลงแรงต่อความยาว 1 เมตร ให้เป็นแรงต่อ 1 ช่วงเสาเข็ม โดยคูณด้วย S<Sub text="L"/> = {pile.spacingL} ม.
-                                {calc.U > 0 && <span> &nbsp;ค่า &Sigma;V นี้หักแรงดันน้ำยกใต้ฐาน U = {calc.U.toFixed(0)} กก./ม. ไปแล้ว</span>}
+                                {calc.U > 0 && <span> &nbsp;ค่า &Sigma;V นี้หักแรงดันน้ำยกใต้ฐาน U = {calc.U.toFixed(0)} {calc.L === 1 ? 'กก./ม.' : 'กก. (ต่อความยาว L = ' + calc.L + ' ม.)'} ไปแล้ว</span>}
                                 &nbsp;โมเมนต์ M<Sub text="toe"/> = V &times; <span className="overline">X</span> เพราะแนวแรงลัพธ์ตัดผ่านระดับก้นฐานที่ระยะ <span className="overline">X</span> จาก Toe
                             </div>
                             <table className="w-full text-left border-collapse text-sm print:text-xs">
                                 <thead>
                                     <tr className="border-b border-slate-300 text-slate-600">
                                         <th className="py-2">กรณี</th>
-                                        <th>&Sigma;V สุทธิ (กก./ม.)</th>
+                                        <th>&Sigma;V สุทธิ ({calc.L === 1 ? 'กก./ม.' : 'กก./' + calc.L + ' ม.'})</th>
                                         <th>V<Sub text="กลุ่ม"/> (กก.)</th>
                                         <th><span className="overline">X</span> (ม.)</th>
                                         <th>M<Sub text="toe"/> (กก.-ม.)</th>
@@ -3658,7 +3766,7 @@
                             <div className="mt-4 text-xs text-slate-500 leading-relaxed border-t border-slate-200 pt-3">
                                 <strong>ขอบเขตที่ยังไม่ครอบคลุม:</strong> แรงเฉือนกระจายเท่ากันทุกเข็ม (ไม่คิดสติฟเนสด้านข้างและโมเมนต์ที่หัวเข็ม)<Ref id="J6"/>
                                 &middot; ไม่คิด Group efficiency &middot; ไม่คิด Negative skin friction
-                                &middot; ไม่ตรวจ Punching shear ที่ฐานราก &middot; ไม่ตรวจการโก่งตัวด้านข้างของเสาเข็ม
+                                &middot; ไม่ตรวจ Punching shear ที่ฐานราก{lat.enabled ? '' : ' \u00B7 ไม่ตรวจการโก่งตัวด้านข้างของเสาเข็ม (ปิดโมดูลข้อ 4 อยู่)'}{' '}
                                 &middot; วิเคราะห์เฉพาะแกน X (2 มิติ)
                             </div>
                         </StepBox>
@@ -3938,6 +4046,32 @@
                 );
             };
 
+            /* ตาราง REFS ใช้ทั้งในแท็บคู่มือ และในรายงานพิมพ์/Word (แท็บคู่มือไม่ถูกพิมพ์) */
+            const RefsTable = () => (
+                    <table className="w-full text-left border-collapse text-sm print:text-xs mb-6">
+                        <thead>
+                            <tr className="border-b-2 border-slate-300 text-slate-600">
+                                <th className="py-2 w-12">รหัส</th>
+                                <th className="w-1/4">สมการ</th>
+                                <th className="w-1/4">ที่มา</th>
+                                <th>หมายเหตุและข้อจำกัด</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {Object.keys(REFS).map(k => (
+                                <tr key={k} className={`border-b border-slate-100 ${k.charAt(0) === 'J' ? 'bg-amber-50 print:bg-transparent' : ''}`}>
+                                    <td className="py-2 font-bold align-top">
+                                        <span className={`px-1.5 py-0.5 rounded text-xs ${k.charAt(0) === 'J' ? 'bg-amber-200 text-amber-900' : 'bg-slate-200 text-slate-700'}`}>{k}</span>
+                                    </td>
+                                    <td className="align-top font-mono text-xs">{REFS[k][0]}</td>
+                                    <td className="align-top text-xs">{REFS[k][1]}</td>
+                                    <td className="align-top text-xs text-slate-600">{REFS[k][2]}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+            );
+
             const TabManual = () => (
                 <div className="space-y-6">
                     <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm text-sm text-slate-700 leading-relaxed print:break-inside-avoid animate-[fadeIn_0.3s_ease-in-out]">
@@ -4149,28 +4283,7 @@
                                 ซึ่งผู้ใช้ควรพิจารณาว่าสอดคล้องกับมาตรฐานที่ใช้บังคับในงานของท่านหรือไม่
                                 &nbsp;ป้ายรหัสเดียวกันนี้ปรากฏท้ายสูตรในแท็บคำนวณ ชี้เมาส์เพื่อดูรายละเอียด
                             </p>
-                            <table className="w-full text-left border-collapse text-sm print:text-xs mb-6">
-                                <thead>
-                                    <tr className="border-b-2 border-slate-300 text-slate-600">
-                                        <th className="py-2 w-12">รหัส</th>
-                                        <th className="w-1/4">สมการ</th>
-                                        <th className="w-1/4">ที่มา</th>
-                                        <th>หมายเหตุและข้อจำกัด</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {Object.keys(REFS).map(k => (
-                                        <tr key={k} className={`border-b border-slate-100 ${k.charAt(0) === 'J' ? 'bg-amber-50 print:bg-transparent' : ''}`}>
-                                            <td className="py-2 font-bold align-top">
-                                                <span className={`px-1.5 py-0.5 rounded text-xs ${k.charAt(0) === 'J' ? 'bg-amber-200 text-amber-900' : 'bg-slate-200 text-slate-700'}`}>{k}</span>
-                                            </td>
-                                            <td className="align-top font-mono text-xs">{REFS[k][0]}</td>
-                                            <td className="align-top text-xs">{REFS[k][1]}</td>
-                                            <td className="align-top text-xs text-slate-600">{REFS[k][2]}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                            {RefsTable()}
 
                             <div className="bg-slate-50 border border-slate-200 rounded p-3 text-xs text-slate-600 leading-relaxed mb-6">
                                 <strong className="text-slate-800">สิ่งที่โปรแกรมนี้ยังไม่ครอบคลุม:</strong> แรงดันดินด้านรับ (Passive) &middot; แรงยึดเกาะ c ของดินฐานราก
@@ -4292,6 +4405,11 @@
                             <div className={`print:block ${activeTab === 'bearing' ? 'block' : 'hidden'}`}>{TabBearing()}</div>
                             <div className={`print:block ${activeTab === 'piles' ? 'block' : 'hidden'}`}>{TabPiles()}</div>
                             <div className={`print:hidden ${activeTab === 'manual' ? 'block' : 'hidden'}`}>{TabManual()}</div>
+                            <div className="hidden print:block print:break-before-page">
+                                <h3 className="font-bold text-lg text-slate-800 mb-2 uppercase">ที่มาของสมการ (References)</h3>
+                                <p className="text-xs text-slate-600 mb-3">R = ทฤษฎีหรือมาตรฐานที่ตีพิมพ์ &nbsp;|&nbsp; J = ดุลพินิจของผู้พัฒนาโปรแกรม ผู้ใช้ควรพิจารณาว่าสอดคล้องกับมาตรฐานที่ใช้ในงานหรือไม่</p>
+                                {RefsTable()}
+                            </div>
                         </main>
                     </div>
                 </div>
