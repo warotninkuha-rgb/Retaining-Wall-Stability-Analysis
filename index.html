@@ -159,8 +159,10 @@
             pressureMode: 'auto',
             useUplift: true,
             upliftMode: 'full',
-            fsOtReq: 1.5,
+            fsOtReq: 2.0,                 /* [ข.2] เดิม 1.5 ตำราส่วนใหญ่ใช้ 2.0 สำหรับดินถมไม่มีแรงยึดเกาะ */
             fsSlideReq: 1.5,
+            /* [ข.1][ข.2] ตัวเลือกสมมติฐาน ค่าเริ่มต้นเป็นฝั่งปลอดภัย (รุ่นก่อนใช้ deltaRatio 1, otMethod 'subtract') */
+            safety: { deltaRatio: 2 / 3, adhesion: 0, otMethod: 'add' },
             gamma_conc: 2400,
             pile: { usePiles: true, designMode: 'full', spacingL: 2.0,
                     allowComp: 35000, allowTen: 10500, allowShear: 2500 },
@@ -178,7 +180,8 @@
             lat: { enabled: true, useForCheck: true, soilType: 'clay', cu: 2.5,
                    sandDensity: 'medium', phiLat: 30, fixity: 'fixed', yLimit: 6,
                    fsBroms: 2.5, pMult: 1.0, D: 0.26, di: 0, shape: 'square',
-                   Lpile: 20, fcPile: 350, fpe: 50, eiFactor: 0.5, muFactor: 1.6 }
+                   Lpile: 20, fcPile: 350, fpe: 50, eiFactor: 0.5, muFactor: 1.6,
+                   crackEI: 'gross' }   /* [ข.3] ตรวจแตกร้าวด้วย EI หน้าตัดเต็ม (รุ่นก่อนใช้ EI แตกร้าว) */
         };
 
         /* อ่านค่าที่บันทึกไว้ ตรวจความถูกต้องทีละ field
@@ -198,7 +201,9 @@
             'lat.soilType':    ['clay', 'sand'],
             'lat.sandDensity': ['loose', 'medium', 'dense'],
             'lat.fixity':      ['fixed', 'free'],
-            'lat.shape':       ['square', 'circle']
+            'lat.shape':       ['square', 'circle'],
+            'lat.crackEI':     ['gross', 'cracked'],
+            'safety.otMethod': ['add', 'subtract']
         };
         const okEnum = function (path, x) {
             return !ENUMS[path] || ENUMS[path].indexOf(x) >= 0;
@@ -348,10 +353,10 @@
                   'ไม่ขึ้นกับชนิดดิน คิดแยกจากแรงดันดินประสิทธิผล'],
             R8:  ['U = \u00BD(u_toe + u_heel) \u00D7 B \u00D7 L', 'USACE EM 1110-2-2502 แนวปฏิบัติกำแพงกันดิน',
                   'บังคับเมื่อใช้ \u03B3_sat คิดน้ำหนักดิน มิฉะนั้นเป็นการนับน้ำหนักน้ำเป็นแรงต้าน'],
-            R9:  ['F.S._OT = \u03A3M_R / \u03A3M_O', 'Das, Principles of Foundation Engineering',
-                  'โมเมนต์รอบจุด Toe หน้าสุดของฐานราก'],
-            R10: ['F.S._Slide = f \u00D7 \u03A3V / \u03A3P ; f = tan \u03B4', 'Das / Bowles',
-                  'ใช้ \u03B4 = \u03C6_base ไม่คิดแรงยึดเกาะและแรงดันดินด้านรับ ซึ่งเป็นการคิดแบบปลอดภัย'],
+            R9:  ['F.S._OT = \u03A3M_R / (\u03A3M_O + M_U)', 'Das, Principles of Foundation Engineering ; USACE EM 1110-2-2502',
+                  'โมเมนต์รอบจุด Toe หน้าสุดของฐานราก แรงยกใต้ฐานคิดเป็นโมเมนต์พลิก (ค่าเริ่มต้น) เลือกวิธีหักจากโมเมนต์ต้านแบบรุ่นก่อนได้ ซึ่งให้ F.S. สูงกว่า'],
+            R10: ['F.S._Slide = (f \u00D7 \u03A3V + c_a \u00D7 B_eff \u00D7 L) / \u03A3P ; f = tan \u03B4', 'Das / Bowles',
+                  'ค่าเริ่มต้น \u03B4 = \u2154\u03C6_base และ c_a = 0 ไม่คิดแรงดันดินด้านรับ (รุ่นก่อนใช้ \u03B4 = \u03C6_base ซึ่งไม่อยู่ฝั่งปลอดภัย)'],
             R11: ['X\u0304 = (\u03A3M_R - \u03A3M_O) / \u03A3V', 'สมดุลสถิตยศาสตร์',
                   'ตำแหน่งที่แนวแรงลัพธ์ตัดผ่านระดับก้นฐานราก'],
             R12: ['q = V/(B\u00D7L) \u00D7 (1 \u00B1 6|e|/B)', 'สูตรหน่วยแรงรวมแรงตามแกนกับโมเมนต์ดัด (Navier)',
@@ -676,6 +681,7 @@
             const [fsSlideReq, setFsSlideReq] = useState(pick('fsSlideReq'));
             // หน่วยน้ำหนักคอนกรีต (เดิม hardcode 2400 อยู่ 4 จุด)
             const [gamma_conc, setGammaConc]  = useState(pick('gamma_conc'));
+            const [safety, setSafety]         = useState(pick('safety'));
             
             // Geometry State
             const [geom, setGeom] = useState(pick('geom'));
@@ -714,7 +720,7 @@
             const snapshot = () => ({
                 soil: soil, base: base, surcharge: surcharge, designLength: designLength,
                 geom: geom, pressureMode: pressureMode, useUplift: useUplift, upliftMode: upliftMode,
-                fsOtReq: fsOtReq, fsSlideReq: fsSlideReq, gamma_conc: gamma_conc,
+                fsOtReq: fsOtReq, fsSlideReq: fsSlideReq, gamma_conc: gamma_conc, safety: safety,
                 pile: pile, pileRows: pileRows, pileType: pileType, lat: lat, raft: raft
             });
 
@@ -723,7 +729,7 @@
                 setSoil(g('soil')); setBase(g('base')); setSurcharge(g('surcharge'));
                 setDesignLength(g('designLength')); setGeom(g('geom'));
                 setPressureMode(g('pressureMode')); setUseUplift(g('useUplift')); setUpliftMode(g('upliftMode'));
-                setFsOtReq(g('fsOtReq')); setFsSlideReq(g('fsSlideReq')); setGammaConc(g('gamma_conc'));
+                setFsOtReq(g('fsOtReq')); setFsSlideReq(g('fsSlideReq')); setGammaConc(g('gamma_conc')); setSafety(g('safety'));
                 var np = g('pile');
                 if (np.designMode !== 'full' && np.designMode !== 'raft') np.designMode = 'full';
                 setPile(np); setPileRows(g('pileRows')); setPileType(g('pileType'));
@@ -739,7 +745,7 @@
                 }, 700);
                 return () => clearTimeout(t);
             }, [soil, base, surcharge, designLength, geom, pressureMode, useUplift, upliftMode,
-                fsOtReq, fsSlideReq, gamma_conc, pile, pileRows, pileType, lat, raft, autoSave]);
+                fsOtReq, fsSlideReq, gamma_conc, safety, pile, pileRows, pileType, lat, raft, autoSave]);
 
             const flash = (m) => { setStoreMsg(m); setTimeout(() => setStoreMsg(''), 3000); };
 
@@ -955,7 +961,23 @@
                 }
 
                 const H_defl  = y_per_H > 0 ? (Math.max(0, lat.yLimit) / 1000) / y_per_H : 0;
-                const H_crack = M_per_H > 0 ? Mcr / M_per_H : 0;
+                /* [ข.3] ก่อนแตกร้าว หน้าตัดยังเต็ม จึงต้องหาโมเมนต์ที่หัวเข็มด้วย EI หน้าตัดเต็ม
+                   EI ที่สูงกว่าทำให้ beta ต่ำลง (หรือ T ยาวขึ้น) และโมเมนต์ต่อแรง H สูงขึ้น
+                   รุ่นก่อนใช้ EI แตกร้าว ทำให้ H_crack สูงเกินจริง */
+                const EI_g = Ec_MPa * 1000 * I;
+                const crackGross = lat.crackEI !== 'cracked';
+                const EI_crack = crackGross ? EI_g : EI;
+                let M_per_H_crack = M_per_H, beta_crack = beta, T_crack = T;
+                if (crackGross) {
+                    if (lat.soilType === 'clay') {
+                        beta_crack = Math.pow(k / (4 * EI_g), 0.25);
+                        M_per_H_crack = isFixed ? (1 / (2 * beta_crack)) : (0.322 / beta_crack);
+                    } else {
+                        T_crack = Math.pow(EI_g / ((quad && quad.nh) || 1), 0.2);
+                        M_per_H_crack = (isFixed ? 0.93 : 0.77) * T_crack;
+                    }
+                }
+                const H_crack = M_per_H_crack > 0 ? Mcr / M_per_H_crack : 0;
                 const H_broms = H_ult / Math.max(0.1, lat.fsBroms);
 
                 const modes = [
@@ -973,6 +995,7 @@
                 return {
                     I, Zs, Ec_MPa, EI, Mcr, My, isFixed, nHinge,
                     k, beta, T, charLen, y_per_H, M_per_H,
+                    EI_g, EI_crack, crackGross, M_per_H_crack, beta_crack, T_crack,
                     H_defl, H_crack, H_ult, H_broms, modes, gov, quad, D, di,
                     pMult, H_allow, M_at_allow, longOK, longCrit, cu_kPa,
                     H_allow_kg: toKg(H_allow), Mcr_tm: Mcr / 9.80665, My_tm: My / 9.80665,
@@ -992,7 +1015,12 @@
                 const K_mode   = pressureMode === 'auto' ? (pile.usePiles ? 'k0' : 'ka') : pressureMode;
                 const Ka       = K_mode === 'k0' ? K_rest : K_active;
 
-                const f_calc = Math.tan(soil.phi_base * Math.PI / 180);
+                /* [ข.1] แรงเสียดทานก้นฐาน f = tan(delta), delta = deltaRatio x phi_base
+                   ค่าเริ่มต้น 2/3 (Das, Bowles) รุ่นก่อนใช้ delta = phi_base ซึ่งไม่อยู่ฝั่งปลอดภัย */
+                const deltaRatio = (safety.deltaRatio > 0 && safety.deltaRatio <= 1) ? safety.deltaRatio : 1;
+                const delta_deg = deltaRatio * soil.phi_base;
+                const f_calc = Math.tan(delta_deg * Math.PI / 180);
+                const c_adh = Math.max(0, safety.adhesion);
                 const L = designLength > 0 ? designLength : 1;
 
                 const B = geom.C + geom.D + geom.F;
@@ -1123,11 +1151,20 @@
                 const evalCase = (label, withSurchargeV) => {
                     const V  = (withSurchargeV ? sumV : sumV_perm) - U;
                     const Mr = (withSurchargeV ? MR   : MR_perm)   - M_U;
-                    const FS_ot    = MO > 0    ? Mr / MO            : Infinity;
-                    const FS_slide = sumP > 0  ? (f_calc * V) / sumP : Infinity;
+                    const Mr_g = withSurchargeV ? MR : MR_perm;          /* โมเมนต์ต้านก่อนหักแรงยก */
                     const X_bar    = V > 0     ? (Mr - MO) / V       : 0;
                     const b = bearingOf(V, X_bar);
-                    return Object.assign({ label, withSurchargeV, V, Mr, FS_ot, FS_slide, X_bar }, b);
+                    /* [ข.2] 'add': M_U เป็นโมเมนต์พลิก  FS = ΣM_R / (ΣM_O + M_U)  (ค่าเริ่มต้น ฝั่งปลอดภัย)
+                             'subtract': หัก M_U จากโมเมนต์ต้าน  FS = (ΣM_R - M_U) / ΣM_O  (วิธีของรุ่นก่อน) */
+                    const otAdd    = safety.otMethod !== 'subtract';
+                    const OT_num   = otAdd ? Mr_g : Mr;
+                    const OT_den   = otAdd ? (MO + M_U) : MO;
+                    const FS_ot    = OT_den > 0 ? OT_num / OT_den : Infinity;
+                    /* [ข.1] แรงยึดเกาะคิดเฉพาะความกว้างที่สัมผัสดิน B_eff */
+                    const H_adh    = c_adh * (b.B_eff > 0 ? b.B_eff : 0) * L;
+                    const R_slide  = f_calc * V + H_adh;
+                    const FS_slide = sumP > 0  ? R_slide / sumP : Infinity;
+                    return Object.assign({ label, withSurchargeV, V, Mr, Mr_g, OT_num, OT_den, FS_ot, H_adh, R_slide, FS_slide, X_bar }, b);
                 };
                 const LC1 = evalCase('LC1', true);
                 const LC2 = evalCase('LC2', false);
@@ -1337,7 +1374,7 @@
                 const V_design_sp = V_pile, M_design_sp = M_cg_pile, P_design_sp = P_pile;
 
                 return {
-                    f_calc, gamma_conc,
+                    f_calc, deltaRatio, delta_deg, c_adh, gamma_conc,
                     K_active, K_rest, K_mode, Ka,
                     B, m, gamma_w, gamma_sub, d2, d3, d_w, h_w, h_dry, H_tot, L,
                     p1, P1, y1, p2, P2_tri, y2_tri, P2_rect, y2_rect, P2, p3, P3, y3, p4, P4, y4, sumP, MO,
@@ -1359,7 +1396,7 @@
                     V_pile, P_pile, M_cg_pile, V_design_sp, M_design_sp, P_design_sp
                 };
             }, [soil, base, surcharge, geom, designLength, pile, pileRows,
-                pressureMode, useUplift, upliftMode, fsOtReq, fsSlideReq, gamma_conc, lat, lateral, raft]);
+                pressureMode, useUplift, upliftMode, fsOtReq, fsSlideReq, gamma_conc, safety, lat, lateral, raft]);
 
             const handleNum = (setter, field) => (e) => {
                 setter(prev => ({ ...prev, [field]: parseFloat(e.target.value) || 0 }));
@@ -1636,7 +1673,7 @@
                                         <div className="w-20 sm:w-24 p-1.5 border border-slate-300 rounded text-right text-sm bg-slate-100 text-blue-700 font-bold shadow-sm print:shadow-none print:p-1 print:border-none print:bg-transparent">
                                             {calc.f_calc.toFixed(3)}
                                         </div>
-                                        <span className="text-slate-500 ml-2 text-[10px] whitespace-nowrap min-w-[2.5rem] text-left leading-tight">หล่อในที่<br/>tan(&phi;<Sub text="base"/>)</span>
+                                        <span className="text-slate-500 ml-2 text-[10px] whitespace-nowrap min-w-[2.5rem] text-left leading-tight">tan(&delta;)<br/>&delta; = {calc.delta_deg.toFixed(1)}&deg;</span>
                                     </div>
                                 </div>
 
@@ -1739,9 +1776,33 @@
                                     <h4 className="text-sm font-bold text-slate-700 mb-3 border-b border-slate-200 pb-2 print:pb-1">3. เกณฑ์อัตราส่วนความปลอดภัย</h4>
                                     <InputRow label="F.S. พลิกคว่ำ ขั้นต่ำ" value={fsOtReq} onChange={(e) => setFsOtReq(parseFloat(e.target.value) || 0)} unit="" />
                                     <InputRow label="F.S. ลื่นไถล ขั้นต่ำ" value={fsSlideReq} onChange={(e) => setFsSlideReq(parseFloat(e.target.value) || 0)} unit="" />
+                                    <div className="mt-3 space-y-2 text-xs text-slate-700">
+                                        <label className="flex flex-col gap-1">
+                                            <span className="font-semibold">วิธีคิด F.S. พลิกคว่ำเมื่อมีแรงยก<Ref id="R9"/></span>
+                                            <select className="w-full text-xs p-1.5 border border-slate-300 rounded bg-white" value={safety.otMethod}
+                                                onChange={(e) => { const v = e.target.value; setSafety(prev => Object.assign({}, prev, { otMethod: v })); }}>
+                                                <option value="add">&Sigma;M&#7523; / (&Sigma;M&#8338; + M&#7524;) แรงยกเป็นโมเมนต์พลิก (ปลอดภัย)</option>
+                                                <option value="subtract">(&Sigma;M&#7523; - M&#7524;) / &Sigma;M&#8338; หักจากโมเมนต์ต้าน (แบบเดิม)</option>
+                                            </select>
+                                        </label>
+                                        <label className="flex flex-col gap-1">
+                                            <span className="font-semibold">มุมเสียดทานก้นฐาน &delta; / &phi;<sub>base</sub><Ref id="R10"/></span>
+                                            <select className="w-full text-xs p-1.5 border border-slate-300 rounded bg-white" value={String(safety.deltaRatio)}
+                                                onChange={(e) => { const v = Number(e.target.value); setSafety(prev => Object.assign({}, prev, { deltaRatio: v })); }}>
+                                                <option value={String(2 / 3)}>&delta; = &#8532;&phi; (ปลอดภัย)</option>
+                                                <option value="0.5">&delta; = &frac12;&phi; (ฐานเรียบ เช่น คอนกรีตสำเร็จ)</option>
+                                                <option value="1">&delta; = &phi; (แบบเดิม ผิวหยาบ หล่อบนดิน)</option>
+                                            </select>
+                                        </label>
+                                        <InputRow label={<span>แรงยึดเกาะก้นฐาน c<Sub text="a"/></span>} value={safety.adhesion} min={0}
+                                            onChange={(e) => { const v = parseFloat(e.target.value) || 0; setSafety(prev => Object.assign({}, prev, { adhesion: v })); }}
+                                            unit={<span>กก./ม.&sup2;</span>} />
+                                    </div>
                                     <div className="mt-2 text-[11px] leading-snug text-slate-500">
                                         ตำราส่วนใหญ่ (Das, Bowles) ใช้ F.S. พลิกคว่ำ 2.0-3.0 สำหรับดินถมไม่มีแรงยึดเกาะ
                                         และ 1.5 สำหรับลื่นไถล โปรดยืนยันกับมาตรฐานที่ใช้บังคับในงานของท่าน
+                                        ค่าเริ่มต้นรุ่นนี้เปลี่ยนจากรุ่นก่อน: เกณฑ์พลิกคว่ำ 1.5 &rarr; 2.0, &delta; = &phi; &rarr; &#8532;&phi;
+                                        และคิดแรงยกเป็นโมเมนต์พลิก ค่า c<Sub text="a"/> ควรใช้เฉพาะดินเหนียวที่มีผลทดสอบ
                                     </div>
                                 </div>
 
@@ -1966,6 +2027,9 @@
                                                     <LatField label={<span>f&apos;<Sub text="c"/> ของเข็ม</span>} value={lat.fcPile} onChange={handleLat('fcPile')} unit="ksc" />
                                                     <LatField label={<span>f<Sub text="pe"/> แรงอัดคงค้าง</span>} value={lat.fpe} onChange={handleLat('fpe')} unit="ksc" />
                                                     <LatField label="ตัวคูณ EI แตกร้าว" value={lat.eiFactor} onChange={handleLat('eiFactor')} />
+                                                    <LatField label="EI ที่ใช้ตรวจแตกร้าว" value={lat.crackEI}
+                                                        onChange={(e) => { const v = e.target.value; setLat(prev => Object.assign({}, prev, { crackEI: v })); }}
+                                                        opts={[['gross', 'หน้าตัดเต็ม (ปลอดภัย)'], ['cracked', 'แตกร้าว (แบบเดิม)']]} />
                                                     <LatField label={<span>M<Sub text="u"/> เป็นกี่เท่า M<Sub text="cr"/><Ref id="J5"/></span>} value={lat.muFactor} onChange={handleLat('muFactor')} />
                                                     <LatField label="F.S. ต่อ Broms" value={lat.fsBroms} onChange={handleLat('fsBroms')} />
                                                     <LatField label="p-multiplier (ผลกลุ่ม)" value={lat.pMult} onChange={handleLat('pMult')} />
@@ -2978,7 +3042,7 @@
                         <div>&Sigma;M<Sub text="O"/> = {calc.MO.toFixed(2)}</div>
                         <div>&Sigma;V (W1..W8) = {calc.sumV.toFixed(2)}</div>
                         <div>&Sigma;P = {calc.sumP.toFixed(2)}</div>
-                        <div>f = tan&phi;<Sub text="base"/> = {calc.f_calc.toFixed(3)}</div>
+                        <div>f = tan&delta; = tan({calc.delta_deg.toFixed(1)}&deg;) = {calc.f_calc.toFixed(3)}</div>
                         <div>K ที่ใช้ = {calc.Ka.toFixed(3)} ({calc.K_mode === 'k0' ? 'K\u2080' : 'K\u2090'})</div>
                         <div className={calc.U > 0 ? 'text-rose-700 font-bold' : ''}>U (uplift) = {calc.U.toFixed(2)}</div>
                         <div>M<Sub text="U"/> = {calc.M_U.toFixed(2)}</div>
@@ -2989,9 +3053,11 @@
                     <StepBox title="1. ตรวจสอบการพลิกคว่ำ (Overturning)">
                         <div className="flex items-center flex-wrap gap-x-4 gap-y-2 mb-2">
                             <span>F.S.<Sub text="OT"/><Ref id="R9"/> = </span>
-                            <Fraction top={<span>&Sigma;M<Sub text="R"/> - M<Sub text="U"/></span>} bottom={<span>&Sigma;M<Sub text="O"/></span>} />
+                            {safety.otMethod === 'subtract'
+                                ? <Fraction top={<span>&Sigma;M<Sub text="R"/> - M<Sub text="U"/></span>} bottom={<span>&Sigma;M<Sub text="O"/></span>} />
+                                : <Fraction top={<span>&Sigma;M<Sub text="R"/></span>} bottom={<span>&Sigma;M<Sub text="O"/> + M<Sub text="U"/></span>} />}
                             <span>=</span>
-                            <Fraction top={calc.govOT.Mr.toFixed(2)} bottom={calc.MO.toFixed(2)} />
+                            <Fraction top={calc.govOT.OT_num.toFixed(2)} bottom={calc.govOT.OT_den.toFixed(2)} />
                             <span className="font-bold text-lg">= {fmt(calc.FS_ot)}</span>
                             <span className="text-xs text-slate-500">(กรณีวิกฤต: {calc.govOT.label})</span>
                         </div>
@@ -3005,9 +3071,9 @@
                     <StepBox title="2. ตรวจสอบการลื่นไถล (Sliding)">
                         <div className="flex items-center flex-wrap gap-x-4 gap-y-2 mb-2">
                             <span>F.S.<Sub text="Slide"/><Ref id="R10"/> = </span>
-                            <Fraction top={<span>f &times; (&Sigma;V - U)</span>} bottom={<span>&Sigma;P</span>} />
+                            <Fraction top={<span>f &times; (&Sigma;V - U){calc.c_adh > 0 && <span> + c<Sub text="a"/> &times; B<Sub text="eff"/> &times; L</span>}</span>} bottom={<span>&Sigma;P</span>} />
                             <span>=</span>
-                            <Fraction top={`${calc.f_calc.toFixed(3)} \u00D7 ${calc.govSL.V.toFixed(2)}`} bottom={calc.sumP.toFixed(2)} />
+                            <Fraction top={`${calc.f_calc.toFixed(3)} \u00D7 ${calc.govSL.V.toFixed(2)}` + (calc.c_adh > 0 ? ` + ${calc.govSL.H_adh.toFixed(2)}` : '')} bottom={calc.sumP.toFixed(2)} />
                             <span className="font-bold text-lg">= {fmt(calc.FS_slide)}</span>
                             <span className="text-xs text-slate-500">(กรณีวิกฤต: {calc.govSL.label})</span>
                         </div>
@@ -3017,7 +3083,9 @@
                                 : <span className="text-rose-600 font-bold">{"<"} {fsSlideReq.toFixed(2)} (ไม่ผ่านเกณฑ์)</span>}
                         </div>
                         <div className="mt-2 text-xs text-slate-500">
-                            * ไม่คิดแรงดันดินด้านรับ (Passive) และไม่คิดแรงยึดเกาะ (cohesion) ที่ก้นฐาน &mdash; เป็นการคิดแบบปลอดภัย
+                            * ไม่คิดแรงดันดินด้านรับ (Passive){calc.c_adh > 0 ? '' : ' และไม่คิดแรงยึดเกาะ (cohesion) ที่ก้นฐาน'} &mdash; เป็นการคิดแบบปลอดภัย
+                            &nbsp;ใช้ &delta; = {calc.deltaRatio === 1 ? '\u03C6' : (Math.abs(calc.deltaRatio - 2 / 3) < 1e-6 ? '\u2154\u03C6' : calc.deltaRatio.toFixed(2) + '\u03C6')}<sub>base</sub>
+                            {Math.abs(calc.deltaRatio - 1) > 1e-9 ? ' (รุ่นก่อนใช้ \u03B4 = \u03C6 ซึ่งให้ F.S. สูงเกินจริง)' : ' (แบบเดิม ผู้ใช้เลือกเอง)'}
                         </div>
                         {pile.usePiles && (
                             <div className="mt-3 p-3 bg-indigo-50 print:bg-transparent border border-indigo-200 rounded text-sm text-indigo-900 leading-snug print:break-inside-avoid">
@@ -3932,7 +4000,8 @@
                                         <div className="py-0.5">D = {lat.D.toFixed(3)} ม. {lat.shape === 'circle' ? `(กลม รูใน ${lat.di.toFixed(3)} ม.)` : '(สี่เหลี่ยมตัน)'}</div>
                                         <div className="py-0.5">I = {lateral.I.toExponential(4)} ม.⁴ &nbsp;|&nbsp; Z = {lateral.Zs.toExponential(4)} ม.&sup3;</div>
                                         <div className="py-0.5">f&apos;<Sub text="c"/> = {lat.fcPile} ksc &rarr; E<Sub text="c"/> = 4700&radic;f&apos;c = {lateral.Ec_MPa.toFixed(0)} MPa<Ref id="R29"/></div>
-                                        <div className="py-0.5">EI = {lat.eiFactor} &times; E<Sub text="c"/> &times; I = {lateral.EI.toFixed(0)} kN&middot;ม.&sup2;</div>
+                                        <div className="py-0.5">EI = {lat.eiFactor} &times; E<Sub text="c"/> &times; I = {lateral.EI.toFixed(0)} kN&middot;ม.&sup2; (ใช้หาระยะโก่ง)</div>
+                                        <div className="py-0.5">EI<Sub text="ตรวจแตกร้าว"/> = {lateral.crackGross ? <span>E<Sub text="c"/> &times; I = {lateral.EI_g.toFixed(0)} kN&middot;ม.&sup2; (หน้าตัดเต็ม)</span> : <span>{lateral.EI.toFixed(0)} kN&middot;ม.&sup2; (แตกร้าว ตามรุ่นก่อน)</span>}</div>
                                         <div className="py-0.5">M<Sub text="cr"/> = (f<Sub text="r"/> + f<Sub text="pe"/>) &times; Z = {lateral.Mcr.toFixed(1)} kN&middot;ม.<Ref id="R31"/></div>
                                         <div className="py-0.5">M<Sub text="u"/> = {lat.muFactor} &times; M<Sub text="cr"/> = {lateral.My.toFixed(1)} kN&middot;ม.</div>
                                         {lat.soilType === 'clay'
@@ -3992,7 +4061,7 @@
                                                 </td>
                                                 <td className="text-[11px] text-slate-500 font-mono">
                                                     {m.key === 'defl' && `${(lat.yLimit / 1000).toFixed(4)} ÷ ${lateral.y_per_H.toExponential(3)} = ${m.H.toFixed(1)} kN`}
-                                                    {m.key === 'crack' && `${lateral.Mcr.toFixed(1)} ÷ ${lateral.M_per_H.toExponential(3)} = ${m.H.toFixed(1)} kN`}
+                                                    {m.key === 'crack' && `${lateral.Mcr.toFixed(1)} ÷ ${lateral.M_per_H_crack.toExponential(3)} = ${m.H.toFixed(1)} kN` + (lateral.crackGross ? ` (EI เต็ม ${lateral.EI_g.toFixed(0)}, ${lat.soilType === 'clay' ? 'β = ' + lateral.beta_crack.toFixed(4) : 'T = ' + lateral.T_crack.toFixed(3)})` : ' (EI แตกร้าว)')}
                                                     {m.key === 'broms' && lateral.quad && (lat.soilType === 'clay'
                                                         ? `a=${lateral.quad.a.toExponential(3)} b=${lateral.quad.b.toFixed(3)} c=${lateral.quad.c.toFixed(1)} → H_ult=${lateral.H_ult.toFixed(1)} ÷ ${lat.fsBroms}`
                                                         : `Kp=${lateral.quad.Kp.toFixed(2)} γ'=${lateral.quad.g_eff.toFixed(2)} → H_ult=${lateral.H_ult.toFixed(1)} ÷ ${lat.fsBroms}`)}
@@ -4115,7 +4184,7 @@
                                     [<span>&gamma;<Sub text="concrete"/></span>, 'หน่วยน้ำหนักคอนกรีต กรอกได้เอง (เดิมตายตัวที่ 2,400)'],
                                     [<span>&phi;<Sub text="backfill"/></span>, 'มุมเสียดทานภายในของดินถมหลังกำแพง ใช้หา K'],
                                     [<span>&phi;<Sub text="base"/></span>, 'มุมเสียดทานระหว่างก้นฐานกับดินเดิม ใช้หา f'],
-                                    ['f', 'สัมประสิทธิ์แรงเสียดทานที่ก้นฐาน = tan \u03C6_base'],
+                                    ['f', 'สัมประสิทธิ์แรงเสียดทานที่ก้นฐาน = tan \u03B4 โดย \u03B4 = (\u03B4/\u03C6) \u00D7 \u03C6_base ค่าเริ่มต้น \u2154'],
                                     [<span>q<Sub text="allow"/></span>, 'กำลังรับน้ำหนักปลอดภัยของดินเดิม'],
                                     ['Surcharge (q)', 'น้ำหนักบรรทุกจรกดทับผิวดินหลังกำแพง'],
                                     [<span>c<Sub text="u"/></span>, 'กำลังรับแรงเฉือนแบบไม่ระบายน้ำของดินเหนียว หน่วย ตัน/ม.\u00B2 ใช้เฉพาะโมดูลแรงด้านข้าง']
